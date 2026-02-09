@@ -1,0 +1,5 @@
+node_modules/
+.env
+credentials.json
+lead-enrichment-browserbase-3db7b831fc70.json
+*.log
