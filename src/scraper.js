@@ -121,6 +121,53 @@ function normalizeUrl(url) {
 }
 
 /**
+ * Extract Facebook, LinkedIn, and Instagram hrefs from the page by scanning
+ * all <a> tags in the DOM. Returns the first found URL per platform.
+ * @param {import('@playwright/test').Page} page - Playwright page
+ * @returns {{ facebook: string, linkedin: string, instagram: string }}
+ */
+async function extractSocialLinksFromPage(page) {
+  const out = { facebook: "", linkedin: "", instagram: "" };
+  try {
+    const found = await page.evaluate(() => {
+      const result = { facebook: "", linkedin: "", instagram: "" };
+      const anchors = document.querySelectorAll('a[href]');
+      const fbHosts = ["facebook.com", "fb.com", "fb.me"];
+      const linkedinHost = "linkedin.com";
+      const instagramHost = "instagram.com";
+
+      for (const a of anchors) {
+        const href = (a.getAttribute("href") || "").trim();
+        if (!href || href.startsWith("#") || href.startsWith("javascript:")) continue;
+        try {
+          const url = new URL(href, document.baseURI || window.location.href);
+          const host = url.hostname.toLowerCase();
+          if (!result.instagram && host.includes(instagramHost)) {
+            result.instagram = url.href;
+          }
+          if (!result.facebook && fbHosts.some((h) => host.includes(h))) {
+            result.facebook = url.href;
+          }
+          if (!result.linkedin && host.includes(linkedinHost)) {
+            result.linkedin = url.href;
+          }
+          if (result.instagram && result.facebook && result.linkedin) break;
+        } catch (_) {
+          // skip invalid URLs
+        }
+      }
+      return result;
+    });
+    out.facebook = found.facebook || "";
+    out.linkedin = found.linkedin || "";
+    out.instagram = found.instagram || "";
+  } catch (err) {
+    console.warn("[scraper] extractSocialLinksFromPage failed:", err?.message);
+  }
+  return out;
+}
+
+/**
  * Extract username/handle from a social profile URL for sheet columns N, O, P.
  * Returns the part that identifies the page (e.g. instagram.com/ACME → "ACME").
  */
@@ -206,6 +253,12 @@ export async function scrapeWebsite(rawUrl) {
       result = { email: "", linkedin: "", instagram: "", facebook: "", contactFormPresent: false };
     }
 
+    // Prefer social links found by scanning the page for actual <a href="..."> links
+    const homepageSocial = await extractSocialLinksFromPage(page);
+    if (homepageSocial.instagram) result.instagram = homepageSocial.instagram;
+    if (homepageSocial.facebook) result.facebook = homepageSocial.facebook;
+    if (homepageSocial.linkedin) result.linkedin = homepageSocial.linkedin;
+
     // Only hit /contact when email is missing to shorten session time
     if (!result.email) {
       try {
@@ -231,6 +284,12 @@ export async function scrapeWebsite(rawUrl) {
         if (contactResult.instagram && !result.instagram) result.instagram = contactResult.instagram;
         if (contactResult.facebook && !result.facebook) result.facebook = contactResult.facebook;
         if (contactResult.contactFormPresent) result.contactFormPresent = true;
+
+        // Also scan contact page DOM for social hrefs and fill any still missing
+        const contactSocial = await extractSocialLinksFromPage(page);
+        if (!result.instagram && contactSocial.instagram) result.instagram = contactSocial.instagram;
+        if (!result.facebook && contactSocial.facebook) result.facebook = contactSocial.facebook;
+        if (!result.linkedin && contactSocial.linkedin) result.linkedin = contactSocial.linkedin;
       } catch (contactErr) {
         console.warn(`[scraper] Contact page failed (using homepage result): ${contactErr.message}`);
       }
